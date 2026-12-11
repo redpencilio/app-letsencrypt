@@ -5,12 +5,30 @@ x-logging:
     max-size: "10m"
     max-file: "3"
 
+# Variant for servers behind a front proxy that sends PROXY protocol v2 to 80/443
+# (see config/haproxy/haproxy.cfg). Set FRONT_PROXY_IPS (space separated) in docker-compose.override.yml
 services:
-  nginx-proxy:
-    image: redpencil/nginx-proxy:1.12
+  haproxy:
+    image: haproxy:3.2.28
     ports:
       - "0.0.0.0:80:80"
       - "0.0.0.0:443:443"
+#    environment:
+#      FRONT_PROXY_IPS: "set in override"
+    volumes:
+      - ./config/haproxy:/usr/local/etc/haproxy:ro
+    networks:
+      - edge
+    depends_on:
+      nginx-proxy:
+        condition: service_started
+        restart: true
+    logging: *default-logging
+    restart: always
+  nginx-proxy:
+    image: redpencil/nginx-proxy:1.12
+    environment:
+      ENABLE_PROXY_PROTOCOL: "true"
     volumes:
       - ./config/conf.d:/etc/nginx/conf.d
       - ./config/vhost.d:/etc/nginx/vhost.d
@@ -19,6 +37,9 @@ services:
       - ./config/dhparam:/etc/nginx/dhparam
       - ./config/certificates:/etc/nginx/certs:ro
       - /var/run/docker.sock:/tmp/docker.sock:ro
+    networks:
+      - default
+      - edge
     labels:
       - "com.github.jrcs.letsencrypt_nginx_proxy_companion.nginx_proxy"
     logging: *default-logging
@@ -34,3 +55,11 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     logging: *default-logging
     restart: always
+
+networks:
+  # Only haproxy and nginx-proxy. nginx-proxy trusts PROXY headers from this subnet only
+  # (config/conf.d/real-ip.conf): keep the two in sync.
+  edge:
+    ipam:
+      config:
+        - subnet: 10.255.255.248/29
